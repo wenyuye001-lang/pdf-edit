@@ -9,7 +9,7 @@
 | 阅读 | 连续滚动、缩放（Ctrl+滚轮、适合宽度、适合页面）、缩略图、页码跳转、全文搜索、最近打开的文件、拖入文件打开 |
 | 批注 | 高亮、下划线、删除线、画笔、矩形、椭圆、箭头、直线、便签；选中后可移动、删除、改颜色、写说明。都是标准 PDF 批注，别的阅读器也能看到 |
 | 页面 | 旋转、删除、插入空白页、插入图片页、插入其他 PDF、拖动缩略图调整顺序、合并多个 PDF、拆分、导出指定页 |
-| 文字 | 在页面上添加文字（可选字体、字号、颜色）；修改或删除页面上原有的文字 |
+| 文字 | 在页面上添加文字（可选字体、字号、颜色），加好的文字框可以移动、缩放、修改、删除；修改或删除页面上原有的文字 |
 | 签名与安全 | 手写签名或导入图片（印章），文字水印（角度、透明度、铺满），AES-256 密码（打开密码、权限密码），去掉密码 |
 | 其他 | 所有修改都能撤销和重做（Ctrl+Z / Ctrl+Y） |
 
@@ -41,7 +41,7 @@ python -m pytest tests
 
 ## 在银河麒麟上安装（离线安装包，推荐）
 
-`dist/pdf-edit_1.0.0_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
+`dist/pdf-edit_1.0.1_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
 运行需要的全部组件都在里面，**不需要联网，也不需要另外装任何软件**。用户操作见 `dist/安装说明.txt`。
 
 安装包里带了什么：
@@ -82,7 +82,7 @@ python packaging/offline/fetch_vendor.py
 打包（任意 Linux，x86 的 WSL 也可以，需要 `dpkg-deb` 和 `python3`）：
 
 ```
-bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.0_arm64.deb
+bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.1_arm64.deb
 VERSION=1.1.0 bash packaging/offline/build_offline_deb.sh
 ```
 

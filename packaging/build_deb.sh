@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.0.1}"
 ARCH="$(dpkg --print-architecture)"
 PKG=pdf-edit
 ROOT="build/${PKG}_${VERSION}_${ARCH}"
