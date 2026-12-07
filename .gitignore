@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+packaging/wheels/
+*.saving
+.pytest_cache/
+dist/
+packaging/offline/vendor/

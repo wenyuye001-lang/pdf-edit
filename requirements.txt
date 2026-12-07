@@ -1,0 +1,6 @@
+# Windows 开发机：pip install -r requirements.txt
+# 银河麒麟：sudo apt install python3-pyqt5 python3-pip ，然后 pip3 install --user "PyMuPDF>=1.24,<1.28" fonttools
+PyQt5>=5.12
+PyMuPDF>=1.24,<1.28   # 已测试 1.24.11（麒麟 Python 3.8）和 1.27.1；2.x 会带入大量额外依赖
+fonttools          # 旧版 PyMuPDF 做字体子集化时需要
+pytest             # 仅测试用

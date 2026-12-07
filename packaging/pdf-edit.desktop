@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Editor
+Name[zh_CN]=PDF 编辑器
+Comment=View, annotate and edit PDF files
+Comment[zh_CN]=阅读、批注、编辑 PDF 文件
+Exec=pdf-edit %f
+Icon=pdf-edit
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true
