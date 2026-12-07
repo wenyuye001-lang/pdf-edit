@@ -1,4 +1,4 @@
-"""选择工具：选中文字并复制；点选批注后可以移动、删除、改颜色、改内容。另有手型工具。"""
+"""选择工具：选中文字并复制；点选批注、文字框后可以移动、删除、改颜色、改内容。另有手型工具。"""
 from __future__ import annotations
 
 from typing import Optional, Tuple
@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import QColorDialog, QGraphicsRectItem, QInputDialog, QMenu
 from app.ops import annots
 from app.page_view import qrect
 from app.tools.base import TextSelector, Tool, cosmetic_pen, qcolor
+from app.tools.textbox_ctl import TextBoxController
 
 MOVABLE = ("Square", "Circle", "Text", "FreeText", "Stamp", "FileAttachment")
 
@@ -33,14 +34,17 @@ class SelectTool(Tool):
         self._move_start: Optional[fitz.Point] = None
         self._move_rect: Optional[fitz.Rect] = None
         self._moved = False
+        self.boxes = TextBoxController(self)
 
     # ---------- 覆盖层 ----------
 
     def clear_overlays(self) -> None:
         self.selector.clear()
         self._clear_annot()
+        self.boxes.clear()
 
     def forget_overlays(self) -> None:
+        self.boxes.forget()
         self.selector.forget()
         self._annot_box = None
         self.sel_annot = None
@@ -48,6 +52,7 @@ class SelectTool(Tool):
 
     def on_doc_changed(self, pages) -> None:
         self.selector.invalidate()
+        self.boxes.on_doc_changed(pages)
         if pages is None:
             return
         self.selector.clear()
@@ -86,6 +91,13 @@ class SelectTool(Tool):
     def press(self, index, pt, event) -> None:
         page = self.document.page(index)
         annot = annots.annot_at(page, pt)
+        # 文字框（“添加文字”写的）：可移动的批注盖在它上面时优先选批注
+        if annot is None or annot.type[1] not in MOVABLE or self.boxes.handle_at(index, pt) is not None:
+            if self.boxes.press(index, pt):
+                self.selector.clear()
+                self._clear_annot()
+                return
+        self.boxes.clear()
         if annot is not None:
             self.selector.clear()
             self.sel_annot = (index, annot.xref)
@@ -104,6 +116,8 @@ class SelectTool(Tool):
         self.selector.begin(index, pt)
 
     def drag(self, index, pt, event) -> None:
+        if self.boxes.drag(index, pt):
+            return
         if self._move_start is not None and self.sel_annot and self.sel_annot[0] == index:
             dx, dy = pt.x - self._move_start.x, pt.y - self._move_start.y
             if abs(dx) + abs(dy) > 1:
@@ -119,6 +133,8 @@ class SelectTool(Tool):
         self.selector.update(pt)
 
     def release(self, index, pt, event) -> None:
+        if self.boxes.release(index, pt):
+            return
         if self._move_start is not None and self.sel_annot and self._moved:
             dx, dy = pt.x - self._move_start.x, pt.y - self._move_start.y
             xref = self.sel_annot[1]
@@ -135,9 +151,16 @@ class SelectTool(Tool):
         if self.selector.selected:
             self.status("已选中文字，按 Ctrl+C 复制，右键可以高亮。")
 
+    def hover(self, index, pt, event) -> None:
+        self.boxes.hover(index, pt)
+
     def double_click(self, index, pt, event) -> None:
         page = self.document.page(index)
         annot = annots.annot_at(page, pt)
+        box = self.boxes.box_at(index, pt)
+        if box is not None and (annot is None or annot.type[1] not in MOVABLE):
+            self.boxes.edit(index, box)
+            return
         if annot is not None and annot.type[1] in ("Text", "FreeText"):
             self.sel_annot = (index, annot.xref)
             self._edit_content()
@@ -148,6 +171,8 @@ class SelectTool(Tool):
         self.clear_overlays()
 
     def key(self, event) -> bool:
+        if self.boxes.key(event):
+            return True
         if event.matches(QKeySequence.Copy):
             return self.copy()
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.sel_annot is not None:
@@ -221,7 +246,11 @@ class SelectTool(Tool):
         menu = QMenu(self.view)
         page = self.document.page(index)
         annot = annots.annot_at(page, pt)
-        if annot is not None:
+        if (annot is None or annot.type[1] not in MOVABLE) and self.boxes.add_menu_actions(menu, index, pt):
+            self._clear_annot()
+            self.selector.clear()
+        elif annot is not None:
+            self.boxes.clear()
             self.sel_annot = (index, annot.xref)
             self._show_annot_box(index, annot.rect)
             menu.addAction("删除%s" % annots.annot_kind(annot), self.delete_annot)
