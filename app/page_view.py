@@ -16,7 +16,7 @@ from PyQt5.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QTransf
 from PyQt5.QtWidgets import (QFrame, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
                              QGraphicsView)
 
-GAP = 16
+GAP = 22
 MAX_RENDER_PIXELS = 36_000_000
 
 
@@ -75,22 +75,24 @@ class PageItem(QGraphicsItem):
         self.unrotated = page.rect * page.derotation_matrix
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-2, -2, self.size[0] + 6, self.size[1] + 6)
+        return QRectF(-8, -6, self.size[0] + 18, self.size[1] + 20)
 
     def page_rect(self) -> QRectF:
         return QRectF(0, 0, self.size[0], self.size[1])
 
     def paint(self, painter: QPainter, option, widget=None):
         w, h = self.size
+        # Apple Preview 风格柔和纸张阴影
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 40))
-        painter.drawRect(QRectF(2, 2, w + 1, h + 1))
+        for dx, dy, spread, alpha in ((0, 6, 7, 7), (0, 3, 3.5, 12), (0, 1, 1, 18)):
+            painter.setBrush(QColor(0, 0, 0, alpha))
+            painter.drawRoundedRect(QRectF(-spread + dx, -spread * 0.4 + dy, w + 2 * spread, h + 1.4 * spread), 3, 3)
         painter.setBrush(Qt.white)
         painter.drawRect(QRectF(0, 0, w, h))
         if self.pixmap is not None:
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
             painter.drawPixmap(QRectF(0, 0, w, h), self.pixmap, QRectF(self.pixmap.rect()))
-        pen = QPen(QColor(160, 160, 160))
+        pen = QPen(QColor(220, 220, 226))
         pen.setCosmetic(True)
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
@@ -107,7 +109,7 @@ class PageView(QGraphicsView):
         self.document = document
         self.scene_ = QGraphicsScene(self)
         self.setScene(self.scene_)
-        self.setBackgroundBrush(QColor(0x52, 0x56, 0x59))
+        self.setBackgroundBrush(QColor("#EFEFF4"))
         self.setFrameShape(QFrame.NoFrame)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setRenderHint(QPainter.Antialiasing, True)
@@ -347,6 +349,11 @@ class PageView(QGraphicsView):
     def add_overlay(self, index: int, item: QGraphicsItem) -> QGraphicsItem:
         """在第 index 页的 PDF 坐标系里加一个覆盖层图形。"""
         item.setParentItem(self.items_[index].pdf_space)
+        return item
+
+    def add_display_overlay(self, index: int, item: QGraphicsItem) -> QGraphicsItem:
+        """在第 index 页的显示坐标系（旋转后、单位为点）里加一个覆盖层图形。"""
+        item.setParentItem(self.items_[index])
         return item
 
     def remove_overlay(self, item: Optional[QGraphicsItem]) -> None:

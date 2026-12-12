@@ -6,8 +6,9 @@ from typing import Optional, Tuple
 import fitz
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QBrush, QColor, QKeySequence
-from PyQt5.QtWidgets import QColorDialog, QGraphicsRectItem, QInputDialog, QMenu
+from PyQt5.QtWidgets import QColorDialog, QGraphicsRectItem, QMenu
 
+from app.dialogs.annot_dialog import AnnotContentDialog
 from app.ops import annots
 from app.page_view import qrect
 from app.tools.base import TextSelector, Tool, cosmetic_pen, qcolor
@@ -116,7 +117,7 @@ class SelectTool(Tool):
         self.selector.begin(index, pt)
 
     def drag(self, index, pt, event) -> None:
-        if self.boxes.drag(index, pt):
+        if self.boxes.drag(index, pt, event):
             return
         if self._move_start is not None and self.sel_annot and self.sel_annot[0] == index:
             dx, dy = pt.x - self._move_start.x, pt.y - self._move_start.y
@@ -221,16 +222,40 @@ class SelectTool(Tool):
         page, annot = self._selected_annot()
         if annot is None:
             return
-        old = annot.info.get("content", "")
-        text, ok = QInputDialog.getMultiLineText(self.view, "编辑批注内容", "内容：", old)
-        if not ok or text == old:
+        data = annots.get_annot_content(annot)
+        kind_name = annots.annot_kind(annot)
+        dlg = AnnotContentDialog(
+            self.view,
+            title="编辑批注内容（%s）" % kind_name,
+            text=data["text"],
+            html=data["html"],
+            annot_title=data["title"],
+            color=data["color"],
+            fill_color=data["fill_color"],
+            fontsize=data["fontsize"],
+            align=data["align"],
+            is_freetext=data["is_freetext"],
+            hint="可调整字体、字号、颜色、加粗/斜体/下划线/删除线、对齐方式、行距和列表，格式会随批注一起保存。",
+        )
+        if dlg.exec_() != AnnotContentDialog.Accepted:
             return
+        v = dlg.values()
         index, xref = self.sel_annot
         with self.document.edit("编辑批注内容", pages=[index]):
             page = self.document.page(index)
             a = annots.find_annot(page, xref)
-            a.set_info(content=text)
-            a.update()
+            if a is not None:
+                annots.set_annot_content(
+                    a,
+                    text=v["text"],
+                    html=v["html"],
+                    title=v["title"],
+                    color=v["color"],
+                    fill_color=v["fill_color"] if data["is_freetext"] else ...,
+                    fontsize=v["fontsize"] if data["is_freetext"] else None,
+                    align=v["align"] if data["is_freetext"] else None,
+                )
+        self.status("已保存批注内容与格式。如不满意可以按 Ctrl+Z 撤销。")
 
     def _markup_selection(self, kind: str) -> None:
         index = self.selector.page

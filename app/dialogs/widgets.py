@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Dict, Optional
 
-from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontDatabase
 from PyQt5.QtWidgets import QColorDialog, QComboBox, QPushButton
 
@@ -18,7 +18,8 @@ class ColorButton(QPushButton):
     def __init__(self, color=(0.0, 0.0, 0.0), parent=None, title="选择颜色"):
         super().__init__(parent)
         self._title = title
-        self.setFixedWidth(48)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
         self.set_color(color)
         self.clicked.connect(self._pick)
 
@@ -28,8 +29,12 @@ class ColorButton(QPushButton):
     def set_color(self, color) -> None:
         self._color = tuple(float(c) for c in color[:3])
         q = QColor(*[int(c * 255) for c in self._color])
-        self.setStyleSheet("QPushButton { background-color: %s; border: 1px solid #888; min-height: 20px; }" % q.name())
-        self.setToolTip("颜色：%s" % q.name())
+        self.setStyleSheet(
+            "QPushButton { background-color: %s; border: 2px solid #D2D2D7; border-radius: 13px; "
+            "min-height: 0px; min-width: 0px; padding: 0px; }"
+            "QPushButton:hover { border: 2px solid #0071E3; }" % q.name()
+        )
+        self.setToolTip("颜色：%s（点击更改）" % q.name())
 
     def _pick(self) -> None:
         q = QColorDialog.getColor(QColor(*[int(c * 255) for c in self._color]), self, self._title)
@@ -59,7 +64,9 @@ class FontCombo(QComboBox):
 _qt_families: Dict[str, str] = {}
 
 
-def qt_font_for(spec: "fonts.FontSpec", point_size: float) -> QFont:
+def qt_font_for(spec: "fonts.FontSpec", point_size: float, bold: bool = False,
+                italic: bool = False, underline: bool = False, strikeout: bool = False,
+                clamp_size: bool = True) -> QFont:
     """尽量用同一个字体在界面上预览文字。"""
     family = ""
     if spec.kind == "file" and spec.path:
@@ -71,5 +78,10 @@ def qt_font_for(spec: "fonts.FontSpec", point_size: float) -> QFont:
     elif spec.kind == "base14":
         family = {"helv": "Arial", "tiro": "Times New Roman", "cour": "Courier New"}[spec.base14]
     f = QFont(family) if family else QFont()
-    f.setPointSizeF(max(9.0, min(point_size, 28.0)))
+    sz = max(9.0, min(point_size, 32.0)) if clamp_size else max(4.0, point_size)
+    f.setPointSizeF(sz)
+    f.setBold(bold)
+    f.setItalic(italic)
+    f.setUnderline(underline)
+    f.setStrikeOut(strikeout)
     return f

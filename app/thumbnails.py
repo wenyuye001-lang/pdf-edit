@@ -3,19 +3,42 @@ from __future__ import annotations
 
 from typing import List
 
-from PyQt5.QtCore import QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QIcon, QPixmap
-from PyQt5.QtWidgets import QAbstractItemView, QListView, QListWidget, QListWidgetItem, QMenu
+from PyQt5.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PyQt5.QtWidgets import QAbstractItemView, QFrame, QListView, QListWidget, QListWidgetItem, QMenu
 
 from app.page_view import render_page
 
-THUMB_W = 120
+THUMB_W = 124
+
+
+def _framed_pixmap(pm: QPixmap) -> QPixmap:
+    """给缩略图加精致细边框和轻微底影，在浅色侧边栏里清晰立体。"""
+    dpr = pm.devicePixelRatioF() if hasattr(pm, "devicePixelRatioF") else 1.0
+    lw = int(round(pm.width() / dpr))
+    lh = int(round(pm.height() / dpr))
+    pad = 4
+    out = QPixmap(int((lw + pad * 2) * dpr), int((lh + pad * 2) * dpr))
+    out.fill(Qt.transparent)
+    out.setDevicePixelRatio(dpr)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(0, 0, 0, 16))
+    p.drawRoundedRect(QRectF(pad + 0.5, pad + 1.5, lw, lh), 2.5, 2.5)
+    p.drawPixmap(QRectF(pad, pad, lw, lh), pm, QRectF(pm.rect()))
+    p.setPen(QPen(QColor("#D8D8DF"), 1.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(pad + 0.5, pad + 0.5, lw - 1, lh - 1))
+    p.end()
+    return out
 
 
 def _icon(pm: QPixmap) -> QIcon:
     """选中时也显示原图，不要整页染成蓝色。"""
-    icon = QIcon(pm)
-    icon.addPixmap(pm, QIcon.Selected)
+    framed = _framed_pixmap(pm)
+    icon = QIcon(framed)
+    icon.addPixmap(framed, QIcon.Selected)
     return icon
 
 
@@ -32,15 +55,20 @@ class ThumbnailList(QListWidget):
         self.setWrapping(False)
         self.setResizeMode(QListView.Adjust)
         self.setMovement(QListView.Snap)
-        self.setIconSize(QSize(THUMB_W, int(THUMB_W * 1.42)))
-        self.setSpacing(6)
+        self.setIconSize(QSize(THUMB_W + 8, int(THUMB_W * 1.42) + 8))
+        self.setSpacing(8)
         self.setUniformItemSizes(False)
+        self.setFrameShape(QFrame.NoFrame)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
-        self.setMinimumWidth(THUMB_W + 40)
-        self.setStyleSheet("QListWidget { background: #3c3f41; color: #ddd; }"
-                           "QListWidget::item:selected { background: #2f65ca; color: white; }")
+        self.setMinimumWidth(THUMB_W + 52)
+        self.setStyleSheet(
+            "QListWidget { background: #FAFAFC; border-right: 1px solid #EBEBF0; color: #6E6E73; padding: 10px 8px; outline: 0; }"
+            "QListWidget::item { padding: 6px; border-radius: 10px; border: 1.5px solid transparent; }"
+            "QListWidget::item:hover { background: #F2F2F7; }"
+            "QListWidget::item:selected { background: #EBF3FD; border: 1.5px solid #0071E3; color: #0071E3; font-weight: 600; }"
+        )
         self._pending: List[int] = []
         self._timer = QTimer(self)
         self._timer.setInterval(0)

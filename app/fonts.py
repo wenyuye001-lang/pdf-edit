@@ -388,6 +388,114 @@ def needs_cjk(text: str) -> bool:
     return any(ord(ch) > 0xFF for ch in text)
 
 
+_SPACE_CHARS = "\u00a0\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f"
+_LINE_BREAK_CHARS = "\u2028\u2029\x0b\x0c"
+_STRIP_CHARS = "\x00\u200b\u200c\u200d\ufeff\u2060"
+
+
+def normalize_text(text: str) -> str:
+    """规范化用户输入或粘贴的文本，避免换行符、制表符、特殊空格和不可见控制字符导致丢字或乱码。"""
+    if not text:
+        return ""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    for ch in _LINE_BREAK_CHARS:
+        if ch in text:
+            text = text.replace(ch, "\n")
+    if "\t" in text:
+        text = text.replace("\t", "    ")
+    for ch in _SPACE_CHARS:
+        if ch in text:
+            text = text.replace(ch, " ")
+    out = []
+    for ch in text:
+        if ch in _STRIP_CHARS:
+            continue
+        code = ord(ch)
+        if code < 32 and ch != "\n":
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def font_has_glyph(spec: FontSpec, ch: str, bold: bool = False, italic: bool = False) -> bool:
+    """检查字体是否包含该字符的字形。"""
+    if ch in (" ", "\n"):
+        return True
+    if spec.kind == "base14" and ord(ch) > 0xFF:
+        return False
+    return bool(measure_font(spec, bold, italic).has_glyph(ord(ch)))
+
+
+def fallback_font_for_char(spec: FontSpec, ch: str, bold: bool = False, italic: bool = False) -> FontSpec:
+    """当所选字体缺少某个字符（如 ✓、•、特殊符号）时，自动找一个包含该字形的字体，避免丢字。"""
+    if font_has_glyph(spec, ch, bold, italic):
+        return spec
+    # 优先内置中文字体（字形覆盖面广，且跨平台一致）
+    if spec.key != BUILTIN_CJK.key and font_has_glyph(BUILTIN_CJK, ch):
+        return BUILTIN_CJK
+    for cand in available_fonts():
+        if cand.key in (spec.key, BUILTIN_CJK.key):
+            continue
+        if font_has_glyph(cand, ch, bold, italic):
+            return cand
+    return spec
+
+
+def split_font_runs(text: str, spec: FontSpec, bold: bool = False, italic: bool = False) -> List[Tuple[str, FontSpec]]:
+    """按字符可用的字体拆分成连续片段。绝大多数情况全部字形都在主字体内，只返回 1 段。"""
+    if not text:
+        return []
+    runs: List[Tuple[str, FontSpec]] = []
+    cur_spec: Optional[FontSpec] = None
+    buf: List[str] = []
+    for ch in text:
+        s = spec if ch == " " else fallback_font_for_char(spec, ch, bold, italic)
+        if cur_spec is None:
+            cur_spec = s
+            buf = [ch]
+        elif s.key == cur_spec.key:
+            buf.append(ch)
+        else:
+            runs.append(("".join(buf), cur_spec))
+            cur_spec = s
+            buf = [ch]
+    if buf and cur_spec is not None:
+        runs.append(("".join(buf), cur_spec))
+    return runs
+
+
+def measure_text_width(text: str, spec: FontSpec, bold: bool = False, italic: bool = False,
+                       size: float = 12.0) -> float:
+    """按实际使用的字体（含缺字回退）精确计算一行文字的宽度（点）。"""
+    if not text:
+        return 0.0
+    total = 0.0
+    for run_text, run_spec in split_font_runs(text, spec, bold, italic):
+        total += measure_font(run_spec, bold, italic).text_length(run_text, fontsize=size)
+    return total
+
+
+def insert_styled_run(page: "fitz.Page", point: "fitz.Point", text: str, spec: FontSpec,
+                      bold: bool = False, italic: bool = False, fontsize: float = 12.0,
+                      color: tuple = (0, 0, 0), rotate: int = 0,
+                      morph: Optional[tuple] = None) -> None:
+    """写入一段带样式的文字。中文字体也支持粗体（描边加粗）和斜体（倾斜变换）。"""
+    kwargs = dict(fontsize=fontsize, color=color, rotate=rotate)
+    if spec.kind != "base14":
+        if bold:
+            kwargs["fill"] = color
+            kwargs["render_mode"] = 2
+            kwargs["border_width"] = 0.035
+        if italic and morph is None:
+            shear = fitz.Matrix(1, 0, 0.22, 1, 0, 0)
+            if rotate:
+                shear = fitz.Matrix(-rotate) * shear * fitz.Matrix(rotate)
+            morph = (point, shear)
+    if morph is not None:
+        kwargs["morph"] = morph
+    insert_text(page, point, text, spec, bold, italic, **kwargs)
+
+
 def find_font_by_name(name: str) -> Optional[FontSpec]:
     """按 PDF 里的字体名（如 SimSun、FangSong_GB2312,Bold）找系统里同名的字体。"""
     norm = _norm_name(name)

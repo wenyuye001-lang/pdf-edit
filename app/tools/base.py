@@ -27,6 +27,10 @@ class ToolSettings:
         self.text_color = (0.0, 0.0, 0.0)
         self.text_bold = False
         self.text_italic = False
+        self.text_underline = False
+        self.text_strikeout = False
+        self.text_align = "left"
+        self.text_line_height = 1.3
         self.stamp_image: Optional[bytes] = None
 
 
@@ -126,7 +130,7 @@ class TextSelector:
 
     def page_words(self, index: int) -> List[tuple]:
         if index not in self._cache:
-            self._cache[index] = self.tool.document.page(index).get_text("words")
+            self._cache[index] = annots.page_chars(self.tool.document.page(index))
         return self._cache[index]
 
     def invalidate(self) -> None:
@@ -150,9 +154,10 @@ class TextSelector:
     def update(self, pt: "fitz.Point") -> None:
         if self.page is None or self.start is None:
             return
-        self.selected = annots.words_between(self.words, self.start, pt) if self.words else []
-        if self.selected and abs(pt.x - self.start.x) < 2 and abs(pt.y - self.start.y) < 2:
+        if abs(pt.x - self.start.x) < 2 and abs(pt.y - self.start.y) < 2:
             self.selected = []
+        else:
+            self.selected = annots.chars_between(self.words, self.start, pt) if self.words else []
         self._draw()
 
     def _draw(self) -> None:
@@ -172,7 +177,7 @@ class TextSelector:
         return annots.line_rects(self.selected)
 
     def text(self) -> str:
-        return annots.words_text(self.selected)
+        return annots.chars_text(self.selected)
 
     def copy(self) -> bool:
         if not self.selected:
