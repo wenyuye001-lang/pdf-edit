@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/../.."
 SRC="$(pwd)"
-VERSION="${VERSION:-1.0.1}"
+VERSION="${VERSION:-1.0.2}"
 ARCH=arm64
 MA=aarch64-linux-gnu
 VENDOR="$SRC/packaging/offline/vendor"

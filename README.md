@@ -41,7 +41,7 @@ python -m pytest tests
 
 ## 在银河麒麟上安装（离线安装包，推荐）
 
-`dist/pdf-edit_1.0.1_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
+`dist/pdf-edit_1.0.2_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
 运行需要的全部组件都在里面，**不需要联网，也不需要另外装任何软件**。用户操作见 `dist/安装说明.txt`。
 
 安装包里带了什么：
@@ -82,7 +82,7 @@ python packaging/offline/fetch_vendor.py
 打包（任意 Linux，x86 的 WSL 也可以，需要 `dpkg-deb` 和 `python3`）：
 
 ```
-bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.1_arm64.deb
+bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.2_arm64.deb
 VERSION=1.1.0 bash packaging/offline/build_offline_deb.sh
 ```
 
