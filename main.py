@@ -62,6 +62,8 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("PDF 编辑器")
     app.setOrganizationName("pdf-edit")
+    from app.theme import apply_theme
+    apply_theme(app)
     from PyQt5.QtGui import QIcon
     icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app", "icon.png")
     if os.path.isfile(icon):

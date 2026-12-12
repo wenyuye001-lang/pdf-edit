@@ -23,15 +23,31 @@ class AddTextTool(Tool):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.boxes = TextBoxController(self)
+        self._create_page: Optional[int] = None
+        self._create_start: Optional[fitz.Point] = None
+        self._create_rect: Optional[fitz.Rect] = None
+        self._create_item: Optional[QGraphicsRectItem] = None
 
     def activate(self) -> None:
-        self.status("添加文字：在要写字的位置点一下（点的位置是文字左上角）。"
-                    "点已有的文字框可以拖动、拖四角缩放、双击修改、按 Delete 删除。")
+        self.status("添加文字：在页面上单击或拖出一个文本框来写字。"
+                    "点已有文字框可拖动移动，拖左右边或四角调整自动换行，按住 Shift 拖四角缩放字号，双击修改。")
+
+    def _clear_create(self) -> None:
+        self.view.remove_overlay(self._create_item)
+        self._create_item = None
+        self._create_page = None
+        self._create_start = None
+        self._create_rect = None
 
     def clear_overlays(self) -> None:
+        self._clear_create()
         self.boxes.clear()
 
     def forget_overlays(self) -> None:
+        self._create_item = None
+        self._create_page = None
+        self._create_start = None
+        self._create_rect = None
         self.boxes.forget()
 
     def on_doc_changed(self, pages) -> None:
@@ -43,47 +59,104 @@ class AddTextTool(Tool):
         if self.boxes.sel is not None:
             # 先点空白处取消选中，避免一点就弹出输入框
             self.boxes.clear()
-            self.status("已取消选中。在空白处再点一下可以添加新文字。")
+            self.status("已取消选中。在空白处再单击或拖动可以添加新文字。")
             return
+        self._create_page = index
+        self._create_start = pt
+        self._create_rect = None
+
+    def drag(self, index, pt, event) -> None:
+        if self.boxes.drag(index, pt, event):
+            return
+        if self._create_start is not None and self._create_page == index:
+            r = fitz.Rect(self._create_start, pt)
+            r.normalize()
+            if r.width < 10 and r.height < 10:
+                return
+            self._create_rect = r
+            self.view.remove_overlay(self._create_item)
+            item = QGraphicsRectItem(qrect(r))
+            item.setPen(cosmetic_pen(QColor(0, 120, 215), 1.5, Qt.DashLine))
+            item.setBrush(QBrush(QColor(0, 120, 215, 22)))
+            self._create_item = self.view.add_overlay(index, item)
+            disp = r * self.document.page(index).rotation_matrix
+            disp.normalize()
+            self.status("拖出文本框宽度：%.0f pt（松开鼠标输入文字）" % disp.width)
+
+    def release(self, index, pt, event) -> None:
+        if self.boxes.release(index, pt):
+            return
+        if self._create_start is None or self._create_page != index:
+            return
+        start = self._create_start
+        dragged = self._create_rect
+        self._clear_create()
+        self._open_add_dialog(index, start, dragged)
+
+    def _open_add_dialog(self, index: int, start_pt: "fitz.Point", dragged_rect: Optional["fitz.Rect"]) -> None:
+        page = self.document.page(index)
+        rot = page.rotation_matrix
+        if dragged_rect is not None:
+            disp_r = dragged_rect * rot
+            disp_r.normalize()
+            display_pt = fitz.Point(disp_r.x0, disp_r.y0)
+            wrap_w = max(textbox.MIN_WRAP_WIDTH, round(disp_r.width, 0))
+            default_wrap = wrap_w
+        else:
+            display_pt = start_pt * rot
+            avail = page.rect.width - display_pt.x - 24.0
+            if avail < 80.0:
+                default_wrap = max(120.0, min(280.0, page.rect.width - 48.0))
+                display_pt = fitz.Point(max(24.0, page.rect.width - default_wrap - 24.0), display_pt.y)
+            else:
+                default_wrap = round(avail, 0)
+            wrap_w = None
+
         s = self.settings
-        dlg = TextDialog(self.view, "添加文字", font_key=s.text_font_key, size=s.text_size,
-                         color=s.text_color, bold=s.text_bold, italic=s.text_italic,
-                         hint="写好后可以拖动文字框移动、拖四角放大缩小、双击修改、按 Delete 删除。Ctrl+Enter 确定。")
+        dlg = TextDialog(
+            self.view, "添加文字", font_key=s.text_font_key, size=s.text_size,
+            color=s.text_color, bold=s.text_bold, italic=s.text_italic,
+            underline=s.text_underline, strikeout=s.text_strikeout,
+            align=s.text_align, line_height=s.text_line_height,
+            wrap_width=wrap_w, default_wrap_width=default_wrap,
+            hint="写好后可拖动文字框移动，拖左右边或四角调整自动换行（按住 Shift 拖四角缩放字号），双击修改。Ctrl+Enter 确定。",
+        )
         if dlg.exec_() != TextDialog.Accepted:
             return
         v = dlg.values()
         s.text_font_key, s.text_size, s.text_color = v["spec"].key, v["size"], v["color"]
         s.text_bold, s.text_italic = v["bold"], v["italic"]
+        s.text_underline, s.text_strikeout = v["underline"], v["strikeout"]
+        s.text_align, s.text_line_height = v["align"], v["line_height"]
         if not v["text"].strip():
             return
-        page = self.document.page(index)
-        display_pt = pt * page.rotation_matrix
-        uses_fonts = fonts.pick_font_for_text(v["spec"], v["text"]).kind != "base14"
+        uses_fonts = textbox.uses_embedded_fonts(v["spec"], v["text"], v["bold"], v["italic"])
         result = []
         with self.document.edit("添加文字", pages=[index], uses_fonts=uses_fonts):
-            result.append(textbox.add_text_box(self.document.page(index), display_pt, v["text"], v["spec"],
-                                               v["bold"], v["italic"], v["size"], v["color"]))
+            result.append(textbox.add_text_box(
+                self.document.page(index), display_pt, v["text"], v["spec"],
+                v["bold"], v["italic"], v["size"], v["color"],
+                line_height=v["line_height"], align=v["align"],
+                underline=v["underline"], strikeout=v["strikeout"],
+                wrap_width=v["wrap_width"],
+            ))
         if result[0]:
             self.boxes.select(index, result[0])
-            self.status("已添加文字。拖动可移动，拖四个角可放大缩小，双击修改文字，按 Delete 删除。")
-
-    def drag(self, index, pt, event) -> None:
-        self.boxes.drag(index, pt)
-
-    def release(self, index, pt, event) -> None:
-        self.boxes.release(index, pt)
+            self.status("已添加文字。拖动可移动，拖左右边或四角可调整自动换行，按住 Shift 拖四角缩放字号，双击修改。")
 
     def hover(self, index, pt, event) -> None:
         self.boxes.hover(index, pt)
 
     def double_click(self, index, pt, event) -> None:
+        self._clear_create()
         box = self.boxes.box_at(index, pt)
         if box is not None:
             self.boxes.edit(index, box)
         else:
-            self.press(index, pt, event)
+            self._open_add_dialog(index, pt, None)
 
     def press_outside(self) -> None:
+        self._clear_create()
         self.boxes.clear()
 
     def key(self, event) -> bool:
@@ -190,7 +263,7 @@ class EditTextTool(Tool):
                      and tuple(v["color"]) == tuple(span.color) and v["bold"] == bold and v["italic"] == italic)
         if unchanged:
             return
-        uses_fonts = fonts.pick_font_for_text(v["spec"], v["text"]).kind != "base14"
+        uses_fonts = textbox.uses_embedded_fonts(v["spec"], v["text"], v["bold"], v["italic"])
         label = "删除文字" if not v["text"].strip() else "修改文字"
         with self.document.edit(label, pages=[index], uses_fonts=uses_fonts):
             text_edit.replace_span(self.document.page(index), span, v["text"], v["spec"],

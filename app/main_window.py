@@ -6,14 +6,16 @@ import sys
 from typing import Dict, List, Optional
 
 import fitz
-from PyQt5.QtCore import QT_VERSION_STR, QSettings, QStandardPaths, Qt, QUrl
-from PyQt5.QtGui import QDesktopServices, QIcon, QKeySequence
+from PyQt5.QtCore import QT_VERSION_STR, QSettings, QSize, QStandardPaths, Qt, QUrl
+from PyQt5.QtGui import QColor, QDesktopServices, QIcon, QKeySequence
 from PyQt5.QtWidgets import (QAction, QActionGroup, QApplication, QComboBox, QDockWidget,
-                             QDoubleSpinBox, QFileDialog, QInputDialog, QLabel, QLineEdit,
-                             QMainWindow, QMessageBox, QPushButton, QSpinBox, QStackedWidget,
+                             QDoubleSpinBox, QFileDialog, QFrame, QGraphicsDropShadowEffect,
+                             QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
+                             QMessageBox, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
                              QStyle, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from app import fonts
+from app.icons import get_icon
 from app.dialogs.dialogs import (MergeDialog, PasswordDialog, SecurityDialog, SignatureDialog,
                                  SplitDialog, WatermarkDialog)
 from app.dialogs.widgets import ColorButton
@@ -40,10 +42,11 @@ HELP_TEXT = """<h3>使用说明</h3>
 <p><b>页面管理</b>：在左侧缩略图里选中页面（按住 Ctrl 或 Shift 多选），右键可以旋转、删除、导出；
 直接拖动缩略图可以调整页面顺序。合并、拆分在“文件”菜单里。</p>
 <p><b>批注</b>：选择工具栏上的高亮、下划线、删除线后拖过文字；画笔、矩形、椭圆、箭头直接在页面上拖动；
-便签点一下即可。用“选择”工具点中批注后，可以拖动、按 Delete 删除，右键改颜色。</p>
-<p><b>添加文字</b>：选“添加文字”，在页面上点一下，输入文字、选好字体和字号。写好的文字是一个文字框：
-用“添加文字”或“选择”工具点中它，拖动可以移动，拖四个角可以放大缩小，方向键微调位置，
-双击修改内容，按 Delete 删除。</p>
+便签点一下即可。用“选择”工具点中批注后，可以拖动、按 Delete 删除，双击或右键编辑带格式的批注内容、改颜色。</p>
+<p><b>添加文字</b>：选“添加文字”，在页面上单击或拖出一个文本框，输入或粘贴文字，可设置字体、字号、颜色、
+粗体、斜体、下划线、删除线、对齐、行距和自动换行。写好的文字框用“添加文字”或“选择”工具点中后，
+拖动框内可移动，拖左右中点或四个角可调整框宽并实时自动换行，按住 Shift 拖四个角可等比缩放字号，
+方向键微调位置，双击修改内容与格式，按 Delete 删除。</p>
 <p><b>修改文字</b>：选“修改文字”，鼠标移到文字上会出现蓝框，点击后修改。每次修改一段同样式的文字，
 不会重新排版整段。扫描版 PDF 没有文字层，不能直接修改。</p>
 <p><b>签名</b>：选“签名”工具，第一次使用会让你手写签名或选择图片（PNG 透明背景效果最好），
@@ -80,6 +83,7 @@ class MainWindow(QMainWindow):
         self.dock.setObjectName("thumbs")
         self.dock.setWidget(self.thumbs)
         self.dock.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)
+        self.dock.setTitleBarWidget(self._dock_title_bar())
         self.addDockWidget(Qt.LeftDockWidgetArea, self.dock)
 
         self.tools: Dict[str, object] = {
@@ -107,7 +111,9 @@ class MainWindow(QMainWindow):
         self._create_menus()
         self._create_toolbars()
         self.page_label = QLabel()
+        self.page_label.setObjectName("statusPill")
         self.zoom_label = QLabel()
+        self.zoom_label.setObjectName("statusPill")
         self.statusBar().addPermanentWidget(self.page_label)
         self.statusBar().addPermanentWidget(self.zoom_label)
 
@@ -128,25 +134,88 @@ class MainWindow(QMainWindow):
 
     # ======================= 界面搭建 =======================
 
+    def _dock_title_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("dockTitle")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(14, 7, 8, 7)
+        lbl = QLabel("页面")
+        lbl.setStyleSheet("font-size: 12px; font-weight: 600; color: #6E6E73;")
+        lay.addWidget(lbl)
+        lay.addStretch(1)
+        close_btn = QToolButton()
+        close_btn.setObjectName("iconOnlyBtn")
+        close_btn.setIcon(get_icon("close", 14, color="#6E6E73"))
+        close_btn.setToolTip("隐藏缩略图 (F4)")
+        close_btn.setFixedSize(24, 24)
+        close_btn.clicked.connect(self.dock.hide)
+        lay.addWidget(close_btn)
+        return bar
+
     def _welcome_widget(self) -> QWidget:
         w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addStretch(1)
+        w.setObjectName("welcomeBg")
+        outer = QVBoxLayout(w)
+        outer.setContentsMargins(40, 40, 40, 40)
+        outer.addStretch(2)
+
+        card = QFrame()
+        card.setObjectName("welcomeCard")
+        card.setFixedWidth(440)
+        shadow = QGraphicsDropShadowEffect(card)
+        shadow.setBlurRadius(36)
+        shadow.setOffset(0, 10)
+        shadow.setColor(QColor(0, 0, 0, 18))
+        card.setGraphicsEffect(shadow)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(40, 42, 40, 36)
+        lay.setSpacing(10)
+
+        badge = QLabel()
+        badge.setPixmap(get_icon("pdf_badge", 52).pixmap(52, 52))
+        badge.setAlignment(Qt.AlignCenter)
+        lay.addWidget(badge)
+        lay.addSpacing(4)
+
         title = QLabel("PDF 编辑器")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 28px; color: #555;")
+        title.setStyleSheet("font-size: 26px; font-weight: 700; color: #1D1D1F; letter-spacing: 0.5px;")
         lay.addWidget(title)
-        tip = QLabel("把 PDF 文件拖到这里，或者点击下面的按钮打开")
-        tip.setAlignment(Qt.AlignCenter)
-        tip.setStyleSheet("color: #777;")
-        lay.addWidget(tip)
-        btn = QPushButton("打开 PDF 文件…")
-        btn.setFixedWidth(200)
+
+        sub = QLabel("简洁、流畅的 PDF 阅读与编辑体验")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setStyleSheet("font-size: 13px; color: #6E6E73;")
+        lay.addWidget(sub)
+        lay.addSpacing(18)
+
+        btn = QPushButton("  打开 PDF 文件")
+        btn.setObjectName("heroBtn")
+        btn.setIcon(get_icon("open", 16, color="#FFFFFF"))
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedSize(216, 40)
         btn.clicked.connect(self.open_dialog)
         lay.addWidget(btn, 0, Qt.AlignCenter)
+
+        tip = QLabel("或将 PDF 文件直接拖放到窗口中")
+        tip.setAlignment(Qt.AlignCenter)
+        tip.setStyleSheet("color: #86868B; font-size: 12px; margin-top: 4px;")
+        lay.addWidget(tip)
+
+        self.recent_sep = QFrame()
+        self.recent_sep.setFixedHeight(1)
+        self.recent_sep.setStyleSheet("background-color: #EBEBF0; margin-top: 14px; margin-bottom: 6px;")
+        lay.addWidget(self.recent_sep)
+
+        self.recent_title = QLabel("最近打开")
+        self.recent_title.setStyleSheet("font-size: 11px; font-weight: 600; color: #86868B; padding-left: 4px;")
+        lay.addWidget(self.recent_title)
         self.recent_box = QVBoxLayout()
+        self.recent_box.setSpacing(2)
         lay.addLayout(self.recent_box)
-        lay.addStretch(2)
+
+        outer.addWidget(card, 0, Qt.AlignCenter)
+        outer.addStretch(3)
         return w
 
     def _act(self, text, slot, shortcut=None, icon: Optional[QIcon] = None, needs_doc=True,
@@ -171,33 +240,34 @@ class MainWindow(QMainWindow):
     def _create_actions(self) -> None:
         self._doc_actions: List[QAction] = []
         a = self._act
-        self.act_open = a("打开…", self.open_dialog, QKeySequence.Open,
-                          _icon("document-open", QStyle.SP_DialogOpenButton), needs_doc=False)
-        self.act_save = a("保存", self.save, QKeySequence.Save, _icon("document-save", QStyle.SP_DialogSaveButton))
-        self.act_save_as = a("另存为…", self.save_as, "Ctrl+Shift+S", _icon("document-save-as"))
+        self.act_open = a("打开", self.open_dialog, QKeySequence.Open, get_icon("open"), needs_doc=False, tip="打开 PDF 文件")
+        self.act_save = a("保存", self.save, QKeySequence.Save, get_icon("save"), tip="保存当前文档")
+        self.act_save_as = a("另存为…", self.save_as, "Ctrl+Shift+S", get_icon("save"))
         self.act_merge = a("合并 PDF…", self.merge, needs_doc=False)
         self.act_split = a("拆分当前文档…", self.split)
         self.act_export = a("导出页面…", self.export_pages)
         self.act_close = a("关闭", self.close_document, "Ctrl+W")
         self.act_quit = a("退出", self.close, "Ctrl+Q", needs_doc=False)
 
-        self.act_undo = a("撤销", self.document.undo, QKeySequence.Undo, _icon("edit-undo"))
-        self.act_redo = a("重做", self.document.redo, ["Ctrl+Y", "Ctrl+Shift+Z"], _icon("edit-redo"))
+        self.act_undo = a("撤销", self.document.undo, QKeySequence.Undo, get_icon("undo"))
+        self.act_redo = a("重做", self.document.redo, ["Ctrl+Y", "Ctrl+Shift+Z"], get_icon("redo"))
         self.act_copy = a("复制所选文字", self.copy_text, QKeySequence.Copy)
         self.act_find = a("查找", self.focus_search, QKeySequence.Find)
 
-        self.act_zoom_in = a("放大", self.view.zoom_in, ["Ctrl+=", "Ctrl++"], _icon("zoom-in"))
-        self.act_zoom_out = a("缩小", self.view.zoom_out, "Ctrl+-", _icon("zoom-out"))
-        self.act_fit_width = a("适合宽度", lambda: self.view.fit("width"), "Ctrl+1", _icon("zoom-fit-width"))
-        self.act_fit_page = a("适合页面", lambda: self.view.fit("page"), "Ctrl+2", _icon("zoom-fit-best"))
-        self.act_actual = a("实际大小", lambda: self.view.set_zoom(1.0), "Ctrl+0", _icon("zoom-original"))
+        self.act_zoom_in = a("放大", self.view.zoom_in, ["Ctrl+=", "Ctrl++"], get_icon("zoom_in"), tip="放大页面 (Ctrl++)")
+        self.act_zoom_out = a("缩小", self.view.zoom_out, "Ctrl+-", get_icon("zoom_out"), tip="缩小页面 (Ctrl+-)")
+        self.act_fit_width = a("适合宽度", lambda: self.view.fit("width"), "Ctrl+1")
+        self.act_fit_page = a("适合页面", lambda: self.view.fit("page"), "Ctrl+2")
+        self.act_actual = a("实际大小", lambda: self.view.set_zoom(1.0), "Ctrl+0")
         self.act_goto = a("跳转到页…", self.goto_dialog, "Ctrl+G")
         self.act_thumbs = self.dock.toggleViewAction()
-        self.act_thumbs.setText("显示页面缩略图")
+        self.act_thumbs.setText("缩略图")
+        self.act_thumbs.setIcon(get_icon("sidebar"))
+        self.act_thumbs.setToolTip("显示/隐藏左侧页面缩略图 (F4)")
         self.act_thumbs.setShortcut(QKeySequence("F4"))
 
-        self.act_rot_left = a("向左旋转", lambda: self.rotate(-90), "Ctrl+Shift+L", _icon("object-rotate-left"))
-        self.act_rot_right = a("向右旋转", lambda: self.rotate(90), "Ctrl+Shift+R", _icon("object-rotate-right"))
+        self.act_rot_left = a("向左旋转", lambda: self.rotate(-90), "Ctrl+Shift+L", get_icon("rotate_left"))
+        self.act_rot_right = a("向右旋转", lambda: self.rotate(90), "Ctrl+Shift+R", get_icon("rotate_right"))
         self.act_del_pages = a("删除页面", self.delete_pages, icon=_icon("edit-delete"))
         self.act_ins_blank = a("插入空白页", self.insert_blank)
         self.act_ins_image = a("插入图片页…", self.insert_image_page)
@@ -232,7 +302,7 @@ class MainWindow(QMainWindow):
             ("stamp", "签名", "S", "放置手写签名或图片印章"),
         ]
         for key, text, sc, tip in specs:
-            act = a(text, lambda k=key: self.set_tool(k), sc, checkable=True, tip=tip)
+            act = a(text, lambda k=key: self.set_tool(k), sc, icon=get_icon(key), checkable=True, tip=tip)
             act.setShortcutContext(Qt.WidgetWithChildrenShortcut)
             self.view.addAction(act)
             self.tool_group.addAction(act)
@@ -296,81 +366,145 @@ class MainWindow(QMainWindow):
         m.addActions([self.act_help, self.act_about])
         self._update_recent()
 
+    def _toolbar_spacer(self) -> QWidget:
+        sp = QWidget()
+        sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        return sp
+
+    def _icon_btn(self, action: QAction) -> QToolButton:
+        b = QToolButton()
+        b.setObjectName("iconOnlyBtn")
+        b.setDefaultAction(action)
+        b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        b.setIconSize(QSize(18, 18))
+        b.setFixedSize(32, 30)
+        return b
+
+    def _group_menu_btn(self, keys: tuple, fallback_title: str) -> QToolButton:
+        btn = QToolButton()
+        btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        btn.setIconSize(QSize(16, 16))
+        btn.setPopupMode(QToolButton.MenuButtonPopup)
+        menu = QMenu(btn)
+        for k in keys:
+            menu.addAction(self.tool_actions[k])
+        btn.setMenu(menu)
+        btn.setDefaultAction(self.tool_actions[keys[0]])
+        btn.setToolTip(fallback_title)
+        return btn
+
     def _create_toolbars(self) -> None:
         tb = QToolBar("常用", self)
         tb.setObjectName("main_toolbar")
+        tb.setIconSize(QSize(17, 17))
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         tb.setMovable(False)
         self.addToolBar(tb)
+        self.main_toolbar = tb
+
+        # 左侧：侧边栏、打开、保存、撤销、重做
+        tb.addWidget(self._icon_btn(self.act_thumbs))
+        tb.addSeparator()
         tb.addActions([self.act_open, self.act_save])
         tb.addSeparator()
-        tb.addActions([self.act_undo, self.act_redo])
-        tb.addSeparator()
-        tb.addAction(self.act_zoom_out)
+        tb.addWidget(self._icon_btn(self.act_undo))
+        tb.addWidget(self._icon_btn(self.act_redo))
+
+        # 中央：缩放与页码
+        tb.addWidget(self._toolbar_spacer())
+        tb.addWidget(self._icon_btn(self.act_zoom_out))
         self.zoom_combo = QComboBox()
         self.zoom_combo.setEditable(True)
-        self.zoom_combo.setMinimumWidth(100)
+        self.zoom_combo.setFixedWidth(104)
         for t in ("适合宽度", "适合页面", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"):
             self.zoom_combo.addItem(t)
         self.zoom_combo.activated[str].connect(self._zoom_from_combo)
         self.zoom_combo.lineEdit().returnPressed.connect(lambda: self._zoom_from_combo(self.zoom_combo.currentText()))
         tb.addWidget(self.zoom_combo)
-        tb.addAction(self.act_zoom_in)
+        tb.addWidget(self._icon_btn(self.act_zoom_in))
         tb.addSeparator()
-        tb.addWidget(QLabel(" 页 "))
         self.page_spin = QSpinBox()
         self.page_spin.setMinimum(1)
+        self.page_spin.setFixedWidth(68)
         self.page_spin.setKeyboardTracking(False)
         self.page_spin.valueChanged.connect(lambda v: self.view.go_to_page(v - 1))
         tb.addWidget(self.page_spin)
-        self.page_total = QLabel(" / 0 ")
+        self.page_total = QLabel(" / 0 页")
+        self.page_total.setStyleSheet("color: #6E6E73; padding: 0 4px;")
         tb.addWidget(self.page_total)
-        tb.addSeparator()
+
+        # 右侧：Apple 胶囊搜索框
+        tb.addWidget(self._toolbar_spacer())
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("查找文字（回车）")
+        self.search_edit.setObjectName("searchInput")
+        self.search_edit.setPlaceholderText("查找文档内容…")
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setMaximumWidth(220)
+        self.search_edit.setFixedWidth(200)
         self.search_edit.returnPressed.connect(lambda: self.search_step(1))
         self.search_edit.textChanged.connect(self._search_text_changed)
         tb.addWidget(self.search_edit)
         prev_btn = QToolButton()
-        prev_btn.setText("▲")
-        prev_btn.setToolTip("上一个")
+        prev_btn.setObjectName("iconOnlyBtn")
+        prev_btn.setIcon(get_icon("prev", 16))
+        prev_btn.setToolTip("上一个匹配")
+        prev_btn.setFixedSize(28, 28)
         prev_btn.clicked.connect(lambda: self.search_step(-1))
         next_btn = QToolButton()
-        next_btn.setText("▼")
-        next_btn.setToolTip("下一个")
+        next_btn.setObjectName("iconOnlyBtn")
+        next_btn.setIcon(get_icon("next", 16))
+        next_btn.setToolTip("下一个匹配")
+        next_btn.setFixedSize(28, 28)
         next_btn.clicked.connect(lambda: self.search_step(1))
         tb.addWidget(prev_btn)
         tb.addWidget(next_btn)
         self.search_label = QLabel("")
+        self.search_label.setStyleSheet("color: #6E6E73; padding-left: 2px;")
         tb.addWidget(self.search_label)
 
+        # ---- 第二排：精简工具栏（全部控件完整显示，绝不截断） ----
         self.addToolBarBreak()
         tt = QToolBar("工具", self)
         tt.setObjectName("tool_toolbar")
-        tt.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tt.setIconSize(QSize(16, 16))
+        tt.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         tt.setMovable(False)
         self.addToolBar(tt)
-        groups = [("select", "hand"), ("highlight", "underline", "strikeout"),
-                  ("ink", "rect", "ellipse", "arrow", "note"), ("add_text", "edit_text"), ("stamp",)]
-        for g in groups:
-            for k in g:
-                tt.addAction(self.tool_actions[k])
-            tt.addSeparator()
-        tt.addWidget(QLabel(" 颜色 "))
+        self.tool_toolbar = tt
+
+        tt.addActions([self.tool_actions["select"], self.tool_actions["hand"]])
+        tt.addSeparator()
+        tt.addActions([self.tool_actions["add_text"], self.tool_actions["edit_text"]])
+        tt.addSeparator()
+        tt.addAction(self.tool_actions["highlight"])
+        self._markup_btn = self._group_menu_btn(("underline", "strikeout"), "下划线 / 删除线")
+        tt.addWidget(self._markup_btn)
+        tt.addSeparator()
+        tt.addAction(self.tool_actions["ink"])
+        self._shape_btn = self._group_menu_btn(("rect", "ellipse", "arrow", "line"), "矩形 / 椭圆 / 箭头 / 直线")
+        tt.addWidget(self._shape_btn)
+        tt.addActions([self.tool_actions["note"], self.tool_actions["stamp"]])
+
+        tt.addWidget(self._toolbar_spacer())
+        lbl_c = QLabel("颜色")
+        lbl_c.setStyleSheet("color: #6E6E73; padding-right: 4px;")
+        tt.addWidget(lbl_c)
         self.color_btn = ColorButton(self.settings.color, title="批注颜色")
         self.color_btn.setToolTip("画笔、形状、下划线、删除线的颜色")
         self.color_btn.colorChanged.connect(self._set_color)
         tt.addWidget(self.color_btn)
-        tt.addWidget(QLabel(" 高亮 "))
+        lbl_h = QLabel("  高亮")
+        lbl_h.setStyleSheet("color: #6E6E73; padding-right: 4px;")
+        tt.addWidget(lbl_h)
         self.hl_btn = ColorButton(self.settings.highlight_color, title="高亮颜色")
         self.hl_btn.colorChanged.connect(self._set_hl_color)
         tt.addWidget(self.hl_btn)
-        tt.addWidget(QLabel(" 线宽 "))
+        lbl_w = QLabel("  线宽")
+        lbl_w.setStyleSheet("color: #6E6E73; padding-right: 4px;")
+        tt.addWidget(lbl_w)
         self.width_spin = QDoubleSpinBox()
         self.width_spin.setRange(0.5, 20)
         self.width_spin.setSingleStep(0.5)
+        self.width_spin.setFixedWidth(84)
         self.width_spin.setValue(self.settings.line_width)
         self.width_spin.valueChanged.connect(self._set_width)
         tt.addWidget(self.width_spin)
@@ -440,23 +574,34 @@ class MainWindow(QMainWindow):
             act.setEnabled(open_)
         self.act_undo.setEnabled(d.can_undo())
         self.act_redo.setEnabled(d.can_redo())
-        self.act_undo.setText("撤销 " + d.undo_label() if d.can_undo() else "撤销")
-        self.act_redo.setText("重做 " + d.redo_label() if d.can_redo() else "重做")
+        undo_txt = "撤销 " + d.undo_label() if d.can_undo() else "撤销"
+        redo_txt = "重做 " + d.redo_label() if d.can_redo() else "重做"
+        self.act_undo.setText(undo_txt)
+        self.act_undo.setToolTip(undo_txt + " (Ctrl+Z)")
+        self.act_redo.setText(redo_txt)
+        self.act_redo.setToolTip(redo_txt + " (Ctrl+Y)")
         self.act_unpassword.setEnabled(open_ and d.security is not None)
+        self.page_label.setVisible(open_)
+        self.zoom_label.setVisible(open_)
+        self.main_toolbar.setVisible(open_)
+        self.tool_toolbar.setVisible(open_)
         if open_:
             self.setWindowTitle("%s%s%s - %s" % (d.title, " *" if d.modified else "",
                                                  "（已加密）" if d.security else "", APP_NAME))
-            self.stack.setCurrentIndex(1)
+            if self.stack.currentIndex() != 1:
+                self.stack.setCurrentIndex(1)
+                self.dock.show()
         else:
             self.setWindowTitle(APP_NAME)
             self.stack.setCurrentIndex(0)
+            self.dock.hide()
 
     def _on_doc_changed(self, pages) -> None:
         n = self.document.page_count
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(max(1, n))
         self.page_spin.blockSignals(False)
-        self.page_total.setText(" / %d " % n)
+        self.page_total.setText(" / %d 页" % n)
         if self._search_hits:
             self._clear_search_hits()
         self._on_page_changed(self.view.current_page)
@@ -491,6 +636,10 @@ class MainWindow(QMainWindow):
             if not self.choose_signature():
                 key = "select"
         self.tool_actions[key].setChecked(True)
+        if key in ("underline", "strikeout"):
+            self._markup_btn.setDefaultAction(self.tool_actions[key])
+        elif key in ("rect", "ellipse", "arrow", "line"):
+            self._shape_btn.setDefaultAction(self.tool_actions[key])
         self.view.set_tool(self.tools[key])
         self.view.setFocus()
 
@@ -625,13 +774,17 @@ class MainWindow(QMainWindow):
             w = self.recent_box.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
-        for p in self._recent()[:6]:
-            b = QPushButton(os.path.basename(p))
+        recents = self._recent()[:5]
+        self.recent_sep.setVisible(bool(recents))
+        self.recent_title.setVisible(bool(recents))
+        for p in recents:
+            b = QPushButton("  " + os.path.basename(p))
+            b.setObjectName("recentItem")
+            b.setIcon(get_icon("pdf_badge", 15))
             b.setToolTip(p)
-            b.setFlat(True)
-            b.setStyleSheet("color: #2a62bc; text-decoration: underline;")
+            b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _c=False, p=p: self.open_file(p))
-            self.recent_box.addWidget(b, 0, Qt.AlignCenter)
+            self.recent_box.addWidget(b)
 
     # 拖入文件
     def dragEnterEvent(self, event) -> None:

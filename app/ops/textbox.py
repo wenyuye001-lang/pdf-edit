@@ -26,6 +26,8 @@ NAME_PREFIX = "PETx"
 LINE_HEIGHT = 1.3
 MIN_SIZE = 2.0
 MAX_SIZE = 400.0
+MIN_WRAP_WIDTH = 24.0
+ALIGNMENTS = ("left", "center", "right")
 
 
 class TextBox:
@@ -64,6 +66,38 @@ class TextBox:
     @property
     def italic(self) -> bool:
         return bool(self.meta.get("italic"))
+
+    @property
+    def underline(self) -> bool:
+        return bool(self.meta.get("underline", False))
+
+    @property
+    def strikeout(self) -> bool:
+        return bool(self.meta.get("strikeout", False))
+
+    @property
+    def align(self) -> str:
+        a = self.meta.get("align", "left")
+        return a if a in ALIGNMENTS else "left"
+
+    @property
+    def line_height(self) -> float:
+        try:
+            lh = float(self.meta.get("line_height", LINE_HEIGHT))
+            return max(0.8, min(lh, 4.0))
+        except (TypeError, ValueError):
+            return LINE_HEIGHT
+
+    @property
+    def wrap_width(self) -> Optional[float]:
+        w = self.meta.get("wrap_width")
+        if w is None:
+            return None
+        try:
+            wf = float(w)
+            return wf * self.scale if wf > 0 else None
+        except (TypeError, ValueError):
+            return None
 
     @property
     def font_key(self) -> str:
@@ -174,33 +208,154 @@ def box_at(boxes: Sequence[TextBox], point: "fitz.Point", tolerance: float = 0.0
     return None
 
 
-# ---------- 新建 ----------
+# ---------- 排版与自动换行 ----------
 
-def text_box_size(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float):
-    """文字框在显示时的宽、高（点），不含留白。"""
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_@#%&/\\.:+-]+| +|.")
+
+
+def wrap_text(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float,
+              max_width: Optional[float]) -> List[str]:
+    """按 max_width（点）自动换行。保留显式空行与段落缩进，中英文混排不丢字。"""
+    text = fonts.normalize_text(text)
+    if max_width is None or max_width <= 0:
+        return text.split("\n")
+    spec = fonts.pick_font_for_text(spec, text)
+    measure = lambda s: fonts.measure_text_width(s, spec, bold, italic, size)
+    limit = float(max_width)
+    out: List[str] = []
+
+    for para in text.split("\n"):
+        if not para:
+            out.append("")
+            continue
+        if measure(para) <= limit:
+            out.append(para)
+            continue
+        tokens = _TOKEN_RE.findall(para)
+        cur = ""
+        cur_w = 0.0
+        for tok in tokens:
+            tok_w = measure(tok)
+            if not cur:
+                # 新行开头：若是宽于限制的单个长词，则按字符拆开，绝不溢出或丢字
+                if tok_w <= limit or len(tok) == 1:
+                    cur = tok
+                    cur_w = tok_w
+                else:
+                    for ch in tok:
+                        ch_w = measure(ch)
+                        if cur and cur_w + ch_w > limit:
+                            out.append(cur)
+                            cur = ch
+                            cur_w = ch_w
+                        else:
+                            cur += ch
+                            cur_w += ch_w
+                continue
+
+            if cur_w + tok_w <= limit:
+                cur += tok
+                cur_w += tok_w
+            elif tok.isspace():
+                # 软换行处的空格直接换行，不在下一行开头留下多余空白
+                out.append(cur.rstrip(" "))
+                cur = ""
+                cur_w = 0.0
+            else:
+                out.append(cur.rstrip(" "))
+                cur = ""
+                cur_w = 0.0
+                if tok_w <= limit or len(tok) == 1:
+                    cur = tok
+                    cur_w = tok_w
+                else:
+                    for ch in tok:
+                        ch_w = measure(ch)
+                        if cur and cur_w + ch_w > limit:
+                            out.append(cur)
+                            cur = ch
+                            cur_w = ch_w
+                        else:
+                            cur += ch
+                            cur_w += ch_w
+        if cur:
+            out.append(cur)
+    return out or [""]
+
+
+def layout_text(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float,
+                line_height: float = LINE_HEIGHT, wrap_width: Optional[float] = None):
+    """计算文字排版，返回 (换行后的行列表, 内容宽度, 内容高度)。"""
+    text = fonts.normalize_text(text)
+    spec = fonts.pick_font_for_text(spec, text)
+    lines = wrap_text(text, spec, bold, italic, size, wrap_width)
+    max_line_w = max((fonts.measure_text_width(line, spec, bold, italic, size) for line in lines), default=0.0)
+    width = max(float(wrap_width), max_line_w) if wrap_width and wrap_width > 0 else max_line_w
     font = fonts.measure_font(spec, bold, italic)
-    lines = text.split("\n")
-    width = max((font.text_length(line, fontsize=size) for line in lines), default=0)
     asc = font.ascender if font.ascender > 0 else 0.9
     desc = font.descender if font.descender < 0 else -0.2
-    height = (len(lines) - 1) * size * LINE_HEIGHT + size * (asc - desc)
+    height = (len(lines) - 1) * size * line_height + size * (asc - desc)
+    return lines, width, height
+
+
+def box_outer_metrics(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float,
+                      line_height: float = LINE_HEIGHT, wrap_width: Optional[float] = None,
+                      underline: bool = False):
+    """返回 (换行后的行列表, 外框宽, 外框高, 左上留白 pad)。"""
+    lines, w, h = layout_text(text, spec, bold, italic, size, line_height, wrap_width)
+    pad = size * 0.25
+    extra_r = size * 0.22 if italic else 0.0
+    extra_b = size * 0.12 if underline else 0.0
+    return lines, w + 2 * pad + extra_r, h + 2 * pad + extra_b, pad
+
+
+def uses_embedded_fonts(spec: "fonts.FontSpec", text: str, bold: bool = False, italic: bool = False) -> bool:
+    """检查写入这段文字时是否会用到非 base14 的嵌入字体（包含缺字回退字体）。"""
+    text = fonts.normalize_text(text)
+    spec = fonts.pick_font_for_text(spec, text)
+    if spec.kind != "base14":
+        return True
+    for line in text.split("\n"):
+        for _run_text, run_spec in fonts.split_font_runs(line, spec, bold, italic):
+            if run_spec.kind != "base14":
+                return True
+    return False
+
+
+# ---------- 新建 ----------
+
+def text_box_size(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float,
+                  line_height: float = LINE_HEIGHT, wrap_width: Optional[float] = None):
+    """文字框在显示时的宽、高（点），不含留白。"""
+    _lines, width, height = layout_text(text, spec, bold, italic, size, line_height, wrap_width)
     return width, height
 
 
 def add_text_box(page: "fitz.Page", display_top_left: "fitz.Point", text: str, spec: "fonts.FontSpec",
-                 bold: bool, italic: bool, size: float, color: tuple) -> Optional[int]:
+                 bold: bool, italic: bool, size: float, color: tuple,
+                 line_height: float = LINE_HEIGHT, align: str = "left",
+                 underline: bool = False, strikeout: bool = False,
+                 wrap_width: Optional[float] = None) -> Optional[int]:
     """在页面上加一个文字框，display_top_left 是界面上（旋转后）文字左上角。返回文字框的对象编号。"""
-    text = text.replace("\r", "")
+    text = fonts.normalize_text(text)
     if not text.strip():
         return None
     doc = page.parent
     spec = fonts.pick_font_for_text(spec, text)
+    align = align if align in ALIGNMENTS else "left"
+    line_height = max(0.8, min(float(line_height), 4.0))
+    if wrap_width is not None and wrap_width <= 0:
+        wrap_width = None
     derot = page.derotation_matrix
 
-    # 1. 像以前一样把文字写进页面，记下新增的内容流
+    lines, w, h = layout_text(text, spec, bold, italic, size, line_height, wrap_width)
+
+    # 1. 把排版后的文字写进页面，记下新增的内容流
     page.wrap_contents()
     before = list(page.get_contents())
-    text_edit.add_text(page, display_top_left, text, spec, bold, italic, size, color, LINE_HEIGHT)
+    text_edit.add_text(page, display_top_left, text, spec, bold, italic, size, color,
+                       line_height=line_height, align=align, underline=underline,
+                       strikeout=strikeout, box_width=w, lines=lines)
     added = [x for x in page.get_contents() if x not in before]
     if not added:
         return None
@@ -215,10 +370,11 @@ def add_text_box(page: "fitz.Page", display_top_left: "fitz.Point", text: str, s
             used.append(n)
     font_dict = "".join("/%s %d 0 R" % (n, font_xrefs[n]) for n in used)
 
-    w, h = text_box_size(text, spec, bold, italic, size)
     pad = size * 0.25
+    extra_r = size * 0.22 if italic else 0.0
+    extra_b = size * 0.12 if underline else 0.0
     display_rect = fitz.Rect(display_top_left.x - pad, display_top_left.y - pad,
-                             display_top_left.x + w + pad, display_top_left.y + h + pad)
+                             display_top_left.x + w + pad + extra_r, display_top_left.y + h + pad + extra_b)
     user_rect = display_rect * derot * _page_to_user(page)
     user_rect.normalize()
 
@@ -228,8 +384,20 @@ def add_text_box(page: "fitz.Page", display_top_left: "fitz.Point", text: str, s
     doc.xref_set_key(xobj, "BBox", _array([user_rect.x0, user_rect.y0, user_rect.x1, user_rect.y1]))
     doc.xref_set_key(xobj, "Matrix", "[1 0 0 1 0 0]")
     doc.xref_set_key(xobj, "Resources", "<< /Font << %s >> >>" % font_dict)
-    meta = dict(text=text, font=spec.key, bold=bool(bold), italic=bool(italic), size=float(size),
-                color=[float(c) for c in color])
+    meta = dict(
+        text=text,
+        font=spec.key,
+        bold=bool(bold),
+        italic=bool(italic),
+        underline=bool(underline),
+        strikeout=bool(strikeout),
+        align=align,
+        line_height=float(line_height),
+        size=float(size),
+        color=[float(c) for c in color],
+    )
+    if wrap_width is not None:
+        meta["wrap_width"] = float(wrap_width)
     doc.xref_set_key(xobj, META_KEY, _encode_meta(meta))
 
     # 3. 页面内容里只留一句调用
@@ -246,7 +414,7 @@ def add_text_box(page: "fitz.Page", display_top_left: "fitz.Point", text: str, s
     return xobj
 
 
-# ---------- 移动、缩放、删除、修改 ----------
+# ---------- 移动、缩放、重排、删除、修改 ----------
 
 def set_box_rect(page: "fitz.Page", box: TextBox, new_rect: "fitz.Rect") -> None:
     """把文字框移到 new_rect（未旋转坐标）。按宽度等比缩放，文字不会变形。"""
@@ -284,17 +452,48 @@ def delete_box(page: "fitz.Page", box: TextBox) -> None:
         doc.xref_set_key(box.xref, META_KEY, "null")
 
 
+def box_display_rect(page: "fitz.Page", box: TextBox) -> "fitz.Rect":
+    """文字框外框在界面上（旋转后）的矩形。"""
+    r = box.rect * page.rotation_matrix
+    r.normalize()
+    return r
+
+
 def box_display_top_left(page: "fitz.Page", box: TextBox) -> "fitz.Point":
     """文字框里文字左上角在界面上（旋转后）的位置。"""
     pad = box.size * 0.25
-    r = box.rect * page.rotation_matrix
-    r.normalize()
+    r = box_display_rect(page, box)
     return fitz.Point(r.x0 + pad, r.y0 + pad)
 
 
+def reflow_box(page: "fitz.Page", box: TextBox, display_top_left: "fitz.Point",
+               wrap_width: Optional[float]) -> Optional[int]:
+    """保持文字内容与字号样式不变，按新宽度重新自动换行并定位文字框。返回新对象编号。"""
+    spec = fonts.font_by_key(box.font_key)
+    w = max(MIN_WRAP_WIDTH, float(wrap_width)) if wrap_width is not None else None
+    text = box.text
+    bold, italic = box.bold, box.italic
+    underline, strikeout = box.underline, box.strikeout
+    align, line_height = box.align, box.line_height
+    size, color = box.size, box.color
+    delete_box(page, box)
+    return add_text_box(page, display_top_left, text, spec, bold, italic, size, color,
+                        line_height=line_height, align=align, underline=underline,
+                        strikeout=strikeout, wrap_width=w)
+
+
 def replace_box(page: "fitz.Page", box: TextBox, text: str, spec: "fonts.FontSpec",
-                bold: bool, italic: bool, size: float, color: tuple) -> Optional[int]:
+                bold: bool, italic: bool, size: float, color: tuple,
+                line_height: Optional[float] = None, align: Optional[str] = None,
+                underline: Optional[bool] = None, strikeout: Optional[bool] = None,
+                wrap_width: object = ...,) -> Optional[int]:
     """修改文字框的内容或样式（文字为空表示删除），左上角位置不变。返回新文字框的对象编号。"""
     top_left = box_display_top_left(page, box)
+    lh = box.line_height if line_height is None else line_height
+    al = box.align if align is None else align
+    ul = box.underline if underline is None else underline
+    so = box.strikeout if strikeout is None else strikeout
+    ww = box.wrap_width if wrap_width is ... else wrap_width
     delete_box(page, box)
-    return add_text_box(page, top_left, text, spec, bold, italic, size, color)
+    return add_text_box(page, top_left, text, spec, bold, italic, size, color,
+                        line_height=lh, align=al, underline=ul, strikeout=so, wrap_width=ww)

@@ -109,38 +109,77 @@ def replace_span(page: "fitz.Page", span: Span, new_text: str, spec: "fonts.Font
                  bold: bool, italic: bool, size: float, color: tuple) -> None:
     """把一段原有文字替换成新文字（new_text 为空表示删除）。"""
     erase_text(page, [span.bbox])
-    new_text = new_text.replace("\r", "").replace("\n", " ")
+    new_text = fonts.normalize_text(new_text).replace("\n", " ")
     if not new_text.strip():
         return
     spec = fonts.pick_font_for_text(spec, new_text)
-    kwargs = dict(fontsize=size, color=color)
-    if not span.horizontal:
-        kwargs["morph"] = (span.origin, fitz.Matrix(_direction_angle(span.direction)))
-    fonts.insert_text(page, span.origin, new_text, spec, bold, italic, **kwargs)
+    dx, dy = span.direction
+    x_offset = 0.0
+    for run_text, run_spec in fonts.split_font_runs(new_text, spec, bold, italic):
+        pt = fitz.Point(span.origin.x + dx * x_offset, span.origin.y + dy * x_offset)
+        morph = None
+        if not span.horizontal:
+            mat = fitz.Matrix(_direction_angle(span.direction))
+            if run_spec.kind != "base14" and italic:
+                mat = fitz.Matrix(1, 0, 0.22, 1, 0, 0) * mat
+            morph = (pt, mat)
+        fonts.insert_styled_run(page, pt, run_text, run_spec, bold, italic,
+                                fontsize=size, color=color, morph=morph)
+        x_offset += fonts.measure_font(run_spec, bold, italic).text_length(run_text, fontsize=size)
 
 
 def text_lines_size(text: str, spec: "fonts.FontSpec", bold: bool, italic: bool, size: float,
                     line_height: float = 1.3):
     """多行文字的显示宽度和高度（点）。"""
-    font = fonts.measure_font(spec, bold, italic)
+    text = fonts.normalize_text(text)
     lines = text.split("\n")
-    width = max((font.text_length(line, fontsize=size) for line in lines), default=0)
+    width = max((fonts.measure_text_width(line, spec, bold, italic, size) for line in lines), default=0.0)
     return width, size * line_height * len(lines)
 
 
 def add_text(page: "fitz.Page", display_top_left: "fitz.Point", text: str, spec: "fonts.FontSpec",
-             bold: bool, italic: bool, size: float, color: tuple, line_height: float = 1.3) -> None:
+             bold: bool, italic: bool, size: float, color: tuple, line_height: float = 1.3,
+             align: str = "left", underline: bool = False, strikeout: bool = False,
+             box_width: Optional[float] = None, lines: Optional[Sequence[str]] = None) -> None:
     """在页面上写入新文字。display_top_left 是界面上（旋转后）文字左上角的位置，文字始终正向显示。"""
-    text = text.replace("\r", "")
-    if not text.strip():
-        return
-    spec = fonts.pick_font_for_text(spec, text)
+    if lines is None:
+        text = fonts.normalize_text(text)
+        if not text.strip():
+            return
+        draw_lines = text.split("\n")
+    else:
+        draw_lines = list(lines)
+        if not any(line.strip() for line in draw_lines):
+            return
+    spec = fonts.pick_font_for_text(spec, "\n".join(draw_lines))
     font = fonts.measure_font(spec, bold, italic)
     ascender = font.ascender if font.ascender > 0 else 0.9
     derot = page.derotation_matrix
-    for i, line in enumerate(text.split("\n")):
+    widths = [fonts.measure_text_width(line, spec, bold, italic, size) for line in draw_lines]
+    content_w = float(box_width) if box_width and box_width > 0 else max(widths, default=0.0)
+    rule_w = max(0.6, size * 0.06)
+
+    for i, (line, lw) in enumerate(zip(draw_lines, widths)):
         if not line:
             continue
-        disp = fitz.Point(display_top_left.x, display_top_left.y + size * ascender + i * size * line_height)
-        fonts.insert_text(page, disp * derot, line, spec, bold, italic, fontsize=size, color=color,
-                          rotate=page.rotation)
+        if align == "center":
+            x_start = display_top_left.x + max(0.0, (content_w - lw) / 2.0)
+        elif align == "right":
+            x_start = display_top_left.x + max(0.0, content_w - lw)
+        else:
+            x_start = display_top_left.x
+        base_y = display_top_left.y + size * ascender + i * size * line_height
+        x_cur = x_start
+        for run_text, run_spec in fonts.split_font_runs(line, spec, bold, italic):
+            disp = fitz.Point(x_cur, base_y)
+            fonts.insert_styled_run(page, disp * derot, run_text, run_spec, bold, italic,
+                                    fontsize=size, color=color, rotate=page.rotation)
+            x_cur += fonts.measure_font(run_spec, bold, italic).text_length(run_text, fontsize=size)
+        if underline and line.strip():
+            uy = base_y + size * 0.14
+            page.draw_line(fitz.Point(x_start, uy) * derot, fitz.Point(x_start + lw, uy) * derot,
+                           color=color, width=rule_w)
+        if strikeout and line.strip():
+            sy = base_y - size * 0.30
+            page.draw_line(fitz.Point(x_start, sy) * derot, fitz.Point(x_start + lw, sy) * derot,
+                           color=color, width=rule_w)

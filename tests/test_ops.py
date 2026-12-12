@@ -227,6 +227,86 @@ def test_annotations():
     assert len(list(re[0].annots())) == 5
 
 
+def test_annotation_rich_content_and_freetext_formatting():
+    """批注与便签支持富文本（/RC）与样式持久化，FreeText 支持中文及字号/颜色/对齐更新。"""
+    doc = make_doc(1)
+    page = doc[0]
+    html = '<html><body><p style="text-align:center;"><b>重点批注</b></p><p><span style="color:#ff0000;">第二行说明</span></p></body></html>'
+    annots.add_note(page, fitz.Point(320, 40), "重点批注\n第二行说明", color=(0.2, 0.6, 1.0), html=html, title="审阅人")
+
+    ft = page.add_freetext_annot(fitz.Rect(50, 120, 280, 210), "Initial", fontsize=12, text_color=(0, 0, 0))
+    annots.set_annot_content(
+        ft,
+        text="中文文本框批注\n带格式",
+        html="<html><body><p><b>中文文本框批注</b></p><p><i>带格式</i></p></body></html>",
+        title="批注标题",
+        color=(0.9, 0.1, 0.1),
+        fill_color=(1.0, 1.0, 0.85),
+        fontsize=16.0,
+        align="center",
+    )
+
+    reopened = fitz.open(stream=doc.tobytes(), filetype="pdf")
+    rpage = reopened[0]
+    by_type = {a.type[1]: a for a in rpage.annots()}
+    note_data = annots.get_annot_content(by_type["Text"])
+    assert note_data["text"] == "重点批注\n第二行说明"
+    assert note_data["title"] == "审阅人"
+    assert "重点批注" in note_data["html"] and "#ff0000" in note_data["html"]
+
+    ft_data = annots.get_annot_content(by_type["FreeText"])
+    assert ft_data["text"] == "中文文本框批注\n带格式"
+    assert ft_data["title"] == "批注标题"
+    assert ft_data["is_freetext"] is True
+    assert abs(ft_data["fontsize"] - 16.0) < 0.1
+    assert ft_data["align"] == "center"
+    assert "中文文本框批注" in ft_data["html"]
+    # 验证 FreeText 中文已实际渲染出红色像素
+    pm = rpage.get_pixmap()
+    red_pixels = sum(1 for y in range(120, 210) for x in range(50, 280)
+                     if pm.pixel(x, y)[0] > 180 and pm.pixel(x, y)[1] < 80)
+    assert red_pixels > 50
+
+
+def test_partial_chinese_line_highlight_and_selection():
+    """中文无空格整行也能精确选中其中某几个字来高亮、下划线或复制，不再强制选中整行。"""
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=300)
+    spec = fonts.default_cjk()
+    text_edit.add_text(page, fitz.Point(40, 60), "这是一段中文高亮测试文本\n第二行补充说明内容", spec, False, False, 14, (0, 0, 0))
+    chars = annots.page_chars(page)
+    assert len(chars) >= 20
+
+    # 找到第一行里“高亮测试”四个字的精确坐标
+    idx_start = next(i for i, c in enumerate(chars) if c[4] == "高")
+    idx_end = next(i for i, c in enumerate(chars) if c[4] == "试")
+    p_start = fitz.Point(chars[idx_start][0] + 1, (chars[idx_start][1] + chars[idx_start][3]) / 2)
+    p_end = fitz.Point(chars[idx_end][2] - 1, (chars[idx_end][1] + chars[idx_end][3]) / 2)
+
+    sel = annots.chars_between(chars, p_start, p_end)
+    assert annots.chars_text(sel) == "高亮测试"
+    # 反向拖动结果一致
+    sel_rev = annots.chars_between(chars, p_end, p_start)
+    assert annots.chars_text(sel_rev) == "高亮测试"
+
+    rects = annots.line_rects(sel)
+    assert len(rects) == 1
+    full_line_w = chars[idx_end + 2][2] - chars[0][0]
+    assert rects[0].width < full_line_w * 0.5  # 只高亮这几个字，而不是整行
+
+    # 空白处拖动不误选文字
+    assert annots.chars_between(chars, fitz.Point(340, 65), fitz.Point(380, 65)) == []
+
+    # 跨行选部分文字：第一行末尾 + 第二行开头
+    idx_l2 = next(i for i, c in enumerate(chars) if c[4] == "补")
+    p_l2 = fitz.Point(chars[idx_l2][2] - 1, (chars[idx_l2][1] + chars[idx_l2][3]) / 2)
+    multi = annots.chars_between(chars, p_start, p_l2)
+    assert annots.chars_text(multi) == "高亮测试文本\n第二行补"
+    assert len(annots.line_rects(multi)) == 2
+    annots.add_markup(page, "highlight", rects, (1, 1, 0))
+    assert len(list(page.annots())) == 1
+
+
 @pytest.mark.parametrize("rotation", [0, 90, 270])
 def test_insert_image_upright(rotation):
     # 左半黑、右半白的图片：放到页面后，显示坐标下深色部分应在左边

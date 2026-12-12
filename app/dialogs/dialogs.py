@@ -17,7 +17,10 @@ from app.ops.security import Security
 
 def _buttons(dlg: QDialog, ok_text: str = "确定") -> QDialogButtonBox:
     box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    box.button(QDialogButtonBox.Ok).setText(ok_text)
+    ok_btn = box.button(QDialogButtonBox.Ok)
+    ok_btn.setText(ok_text)
+    ok_btn.setProperty("primary", True)
+    ok_btn.setDefault(True)
     box.button(QDialogButtonBox.Cancel).setText("取消")
     box.accepted.connect(dlg.accept)
     box.rejected.connect(dlg.reject)
