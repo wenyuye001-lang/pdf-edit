@@ -4,13 +4,14 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 import fitz
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QPainterPath
-from PyQt5.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QMenu
+from PyQt5.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QMenu, QMessageBox
 
 from app import fonts
 from app.dialogs.text_dialog import TextDialog
-from app.ops import text_edit, textbox
+from app.dialogs.image_text_dialog import edit_scan
+from app.ops import text_edit, textbox, ocr, image_text, page_analysis
 from app.page_view import qrect
 from app.tools.base import Tool, cosmetic_pen
 from app.tools.textbox_ctl import TextBoxController
@@ -180,33 +181,104 @@ class EditTextTool(Tool):
         self._hover: Optional[QGraphicsRectItem] = None
         self._hover_span = None
         self.boxes = TextBoxController(self)
+        self.reader = ocr.Reader(self.view)
+        self.timer = QTimer(self.view)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._recognize)
+        self.view.currentPageChanged.connect(self._current)
+        self._lines = {}
+        self._needs = {}
+        self._green = None
+        self._start = None
+        self._selection = None
+        self._pending = None
+        self._manual = False
 
     def activate(self) -> None:
-        self.status("修改文字：鼠标移到文字上会显示可编辑的文字段，点击即可修改。")
+        self._spans.clear()
+        self._lines.clear()
+        self.boxes.forget()
+        self.status("修改文字：点击蓝框修改原文，点击绿框修改图片文字，也可拖框选择一行。")
+        self._current(self.view.current_page)
+
+    def deactivate(self):
+        self._stop()
+        super().deactivate()
+
+    def _stop(self):
+        self.timer.stop()
+        self.reader.cancel()
+        self._pending = None
+        self._manual = False
+
+    def _current(self, index):
+        if self.view.tool is self and self.document.is_open and index < self.document.page_count:
+            if self._manual and index != self._outline_page:
+                self._stop()
+            self._show_outline(index)
+
+    def _recognize(self):
+        index = self._pending
+        if index is None or self.view.tool is not self:
+            return
+        self.status("正在离线识别图片文字… 也可以直接拖框选择一行。")
+
+        def ready(lines, error):
+            self._pending = None
+            self._lines[index] = lines
+            if self._outline_page == index:
+                self._show_green(index)
+                self.status(error or ("识别到 %d 行图片文字，可点绿框修改或拖框选择。" % len(lines)))
+
+        try:
+            self.reader.start(self.document.page(index), None, self.spans(index), ready)
+        except Exception as exc:
+            ready([], "识别失败：%s" % exc)
+
+    def _show_green(self, index):
+        self.view.remove_overlay(self._green)
+        self._green = None
+        if self._lines.get(index):
+            path = QPainterPath()
+            for line in self._lines[index]:
+                path.addRect(qrect(line.bbox))
+            item = QGraphicsPathItem(path)
+            item.setPen(cosmetic_pen(QColor(0, 155, 86), 1, Qt.DashLine))
+            self._green = self.view.add_overlay(index, item)
 
     def spans(self, index: int) -> List[text_edit.Span]:
         if index not in self._spans:
-            self._spans[index] = text_edit.list_spans(self.document.page(index))
+            self._spans[index], self._needs[index] = page_analysis.analyze(self.document.page(index))
         return self._spans[index]
 
     def clear_overlays(self) -> None:
         self.view.remove_overlay(self._outline)
+        self.view.remove_overlay(self._green)
+        self.view.remove_overlay(self._selection)
         self.view.remove_overlay(self._hover)
         self.boxes.clear()
         self.forget_overlays()
 
     def forget_overlays(self) -> None:
         self.boxes.forget()
+        self._green = self._selection = self._start = None
         self._outline = None
         self._outline_page = None
         self._hover = None
         self._hover_span = None
 
     def on_doc_changed(self, pages) -> None:
+        self._stop()
+        if pages is None:
+            self._lines.clear()
+        else:
+            for i in pages:
+                self._lines.pop(i, None)
         self._spans.clear()
         self.boxes.on_doc_changed(pages)
         if pages is not None:
             self.clear_overlays()
+        self._current(self.view.current_page)
 
     def _show_outline(self, index: int) -> None:
         if self._outline_page == index:
@@ -219,15 +291,20 @@ class EditTextTool(Tool):
         item.setPen(cosmetic_pen(QColor(0, 120, 215, 90), 1, Qt.DotLine))
         self._outline = self.view.add_overlay(index, item)
         self._outline_page = index
-        if not self.spans(index):
-            self.status("这一页没有文字层（可能是扫描件），无法直接修改文字。")
+        self._show_green(index)
+        if not self._manual:
+            self._stop()
+            if self._needs[index] and index not in self._lines:
+                self._pending = index
+                self.timer.start(250)
 
     def hover(self, index, pt, event) -> None:
         if index is None:
             return
         self._show_outline(index)
         # 用“添加文字”加的文字框整体修改
-        target = self.boxes.box_at(index, pt) or text_edit.span_at(self.spans(index), pt)
+        target = (self.boxes.box_at(index, pt) or text_edit.span_at(self.spans(index), pt)
+                  or self._line_at(index, pt))
         key = (index, target.xref) if isinstance(target, textbox.TextBox) else target
         if key == self._hover_span:
             return
@@ -236,11 +313,85 @@ class EditTextTool(Tool):
         self._hover_span = key
         if target is not None:
             item = QGraphicsRectItem(qrect(target.rect if isinstance(target, textbox.TextBox) else target.bbox))
-            item.setPen(cosmetic_pen(QColor(0, 120, 215), 1.5))
+            color = QColor(0, 155, 86) if isinstance(target, ocr.Line) else QColor(0, 120, 215)
+            item.setPen(cosmetic_pen(color, 1.5))
             item.setBrush(QBrush(QColor(0, 120, 215, 30)))
             self._hover = self.view.add_overlay(index, item)
 
-    def press(self, index, pt, event) -> None:
+    def _line_at(self, index, pt):
+        return next((line for line in self._lines.get(index, []) if line.bbox.contains(pt)), None)
+
+    def press(self, index, pt, event):
+        if self._manual:
+            self._stop()
+        self._start = (index, pt)
+
+    def drag(self, index, pt, event):
+        if not self._start or self._start[0] != index:
+            return
+        r = fitz.Rect(self._start[1], pt).normalize()
+        self.view.remove_overlay(self._selection)
+        item = QGraphicsRectItem(qrect(r))
+        item.setPen(cosmetic_pen(QColor(0, 155, 86), 1.5, Qt.DashLine))
+        self._selection = self.view.add_overlay(index, item)
+
+    def release(self, index, pt, event):
+        self.view.remove_overlay(self._selection)
+        self._selection = None
+        start, self._start = self._start, None
+        if not start or start[0] != index:
+            return
+        page = self.document.page(index)
+        bounds = page.rect * page.derotation_matrix
+        rect = fitz.Rect(start[1], pt).normalize() & bounds
+        if rect.width >= 3 and rect.height >= 3:
+            if any(rect.intersects(s.bbox) for s in self.spans(index)):
+                self.status("框选范围包含原生文字，请点击蓝框修改，或缩小框选范围。")
+                return
+            self._stop()
+            self._manual = True
+            self.status("正在识别选区… 按 Esc 取消。")
+
+            def ready(lines, error):
+                self._manual = False
+                self.status(error or "请核对图片文字。")
+                self._edit_image(index, rect, " ".join(l.text for l in lines),
+                                 min((l.confidence for l in lines), default=0))
+                if self._outline_page == index and index not in self._lines and self._needs[index]:
+                    self._pending = index
+                    self.timer.start(250)
+
+            try:
+                self.reader.start(page, rect, [], ready)
+            except Exception as exc:
+                ready([], str(exc))
+            return
+        self._click(index, pt)
+
+    def key(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._stop()
+            self.clear_overlays()
+            self.status("已取消识别。")
+            return True
+        return False
+
+    def _edit_image(self, index, rect, text, confidence):
+        try:
+            page = self.document.page(index)
+            result = edit_scan(self.view, page, rect, text, confidence)
+            if result is None:
+                return
+            bg, values = result
+            embedded = textbox.uses_embedded_fonts(values["spec"], values["text"],
+                                                   values["bold"], values["italic"])
+            with self.document.edit("修改图片文字", pages=[index], uses_fonts=embedded):
+                image_text.replace(page, rect, bg, values)
+            self.status("已修改图片文字。按 Ctrl+Z 撤销。")
+        except Exception as exc:
+            QMessageBox.warning(self.view, "无法修改图片文字", str(exc))
+
+    def _click(self, index, pt):
         box = self.boxes.box_at(index, pt)
         if box is not None:
             self.boxes.edit(index, box)
@@ -248,7 +399,16 @@ class EditTextTool(Tool):
             return
         span = text_edit.span_at(self.spans(index), pt)
         if span is None:
-            self.status("这里没有可编辑的文字。")
+            line = self._line_at(index, pt)
+            if line:
+                page = self.document.page(index)
+                rect = (line.bbox + (-.8, -.8, .8, .8)) & (page.rect * page.derotation_matrix)
+                if any(rect.intersects(s.bbox) for s in self.spans(index)):
+                    self.status("识别区域与原生文字重叠，请手动拖框缩小范围。")
+                    return
+                self._edit_image(index, rect, line.text, line.confidence)
+            else:
+                self.status("请拖框选择图片中的一行文字。")
             return
         spec, bold, italic = fonts.match_font(span.font, span.flags, span.text)
         hint = ("原字体：%s，已匹配为「%s」。只修改这一段文字，不会重新排版整段；"
