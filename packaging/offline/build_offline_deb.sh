@@ -64,6 +64,12 @@ done
 echo "==> Python 3.8、Qt 5.12 运行环境 -> runtime/"
 mkdir -p "$RTD/usr/bin" "$RTD/usr/lib/$MA" "$RTD/lib/$MA"
 cp "$RAW/usr/bin/python3.8" "$RTD/usr/bin/"
+cp "$RAW/usr/bin/tesseract" "$RTD/usr/bin/"
+mkdir -p "$RTD/usr/share"
+cp -a "$RAW/usr/share/tesseract-ocr" "$RTD/usr/share/"
+for lang in chi_sim eng; do
+    test -s "$RTD/usr/share/tesseract-ocr/4.00/tessdata/$lang.traineddata" || exit 1
+done
 cp -a "$RAW/usr/lib/python3.8" "$RTD/usr/lib/"
 for d in test idlelib tkinter turtledemo lib2to3 ensurepip unittest/test distutils/tests \
          ctypes/test sqlite3/test; do

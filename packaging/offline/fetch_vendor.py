@@ -22,7 +22,8 @@ SUITES = ["focal", "focal-updates"]
 COMPONENTS = ["main", "universe"]
 
 # 要放进安装包的软件包（依赖会自动带上）
-ROOTS = ["python3.8", "libpython3.8-stdlib", "python3-pyqt5", "python3-sip", "libqt5widgets5",
+ROOTS = ["tesseract-ocr", "tesseract-ocr-chi-sim", "tesseract-ocr-eng",
+         "python3.8", "libpython3.8-stdlib", "python3-pyqt5", "python3-sip", "libqt5widgets5",
          "libqt5gui5", "libqt5dbus5", "fcitx-frontend-qt5",
          "libmpdec2", "libffi7", "libssl1.1", "libsqlite3-0"]
 
