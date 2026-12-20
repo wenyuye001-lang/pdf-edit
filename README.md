@@ -22,7 +22,7 @@
 
 - Windows x64 在装有 7-Zip 的联网机器运行 `python packaging/prepare_windows_ocr.py`。
   将生成的 `build/ocr` 目录随程序一起保留即可离线运行。已有系统 Tesseract 可安装简体中文和英文模型后使用。
-- 麒麟 ARM64 的离线包需重新执行下方的组件下载和打包步骤。源码运行可安装
+- 麒麟 ARM64 从 1.0.3 起内置 Tesseract 和简体中文、英文模型。源码运行可安装
   `tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng`。
 - 无引擎也能拖框手动输入。原图像素仍可能被提取，**不能用于保密脱敏**。
   表格、印章或渐变底纹可能被覆盖，应缩小选区并仔细检查预览。
@@ -55,8 +55,8 @@ python -m pytest tests
 
 ## 在银河麒麟上安装（离线安装包，推荐）
 
-`dist/pdf-edit_1.0.2_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
-运行需要的全部组件都在里面，**不需要联网，也不需要另外装任何软件**。用户操作见 `dist/安装说明.txt`。
+`dist/pdf-edit_1.0.3_arm64.deb` 是给银河麒麟 V10 SP1（ARM64，飞腾、鲲鹏等）用的离线安装包，
+运行需要的全部组件都在里面，**不需要联网，也不需要另外装任何软件**。[下载离线安装包和安装说明](https://github.com/wenyuye001-lang/pdf-edit/releases/tag/v1.0.3)。
 
 安装包里带了什么：
 
@@ -96,7 +96,7 @@ python packaging/offline/fetch_vendor.py
 打包（任意 Linux，x86 的 WSL 也可以，需要 `dpkg-deb` 和 `python3`）：
 
 ```
-bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.2_arm64.deb
+bash packaging/offline/build_offline_deb.sh            # 生成 dist/pdf-edit_1.0.3_arm64.deb
 VERSION=1.1.0 bash packaging/offline/build_offline_deb.sh
 ```
 
